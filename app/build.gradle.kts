@@ -12,8 +12,8 @@ android {
         applicationId = "com.fzyx.linuxbox"
         minSdk = 24
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.2-stage2"
+        versionCode = 3
+        versionName = "0.3-stage3"
         ndk {
             // 仅面向 arm64 手机/平板
             abiFilters += "arm64-v8a"
