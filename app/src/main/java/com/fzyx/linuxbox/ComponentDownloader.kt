@@ -63,7 +63,7 @@ class ComponentDownloader(
         }
         try {
             conn.inputStream.use { input ->
-                tmp.outputStream.use { output ->
+                tmp.outputStream().use { output ->
                     val buf = ByteArray(64 * 1024)
                     var read: Int
                     while (input.read(buf).also { read = it } != -1) {
