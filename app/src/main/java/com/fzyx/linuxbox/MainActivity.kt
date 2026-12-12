@@ -54,7 +54,7 @@ class MainActivity : AppCompatActivity() {
         btnSetup.isEnabled = false
         downloader.ensureComponents(
             onLog = { msg -> runOnUiThread { appendOutput(msg + "\n") } },
-            onDone = { ok, msg ->
+            onDone = { _, msg ->
                 runOnUiThread {
                     appendOutput(msg + "\n\n")
                     btnSetup.isEnabled = true
