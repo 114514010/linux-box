@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">LinuxBox</string>
+    <string name="status_check">检查环境</string>
+    <string name="start_container">启动容器</string>
+    <string name="stop_container">停止容器</string>
+    <string name="send">发送</string>
+    <string name="hint_command">输入命令后回车</string>
+    <string name="setup_components">下载并安装组件</string>
+</resources>
