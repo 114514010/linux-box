@@ -10,7 +10,7 @@ import androidx.appcompat.app.AppCompatActivity
 class MainActivity : AppCompatActivity() {
 
     private lateinit var manager: ContainerManager
-    private lateinit var downloader: ComponentDownloader
+    private lateinit var installer: ComponentInstaller
     private var session: TerminalSession? = null
 
     private lateinit var statusView: TextView
@@ -26,7 +26,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         manager = ContainerManager(this)
-        downloader = ComponentDownloader(this, manager)
+        installer = ComponentInstaller(this, manager)
         manager.prepareAssets()
 
         statusView = findViewById(R.id.status)
@@ -41,8 +41,8 @@ class MainActivity : AppCompatActivity() {
         btnSetup.setOnClickListener { installComponents() }
 
         refreshStatus()
-        appendOutput("LinuxBox 阶段二外壳已启动。\n")
-        appendOutput("首次使用请点「下载并安装组件」，从 GitHub Release 拉取 proot 与 Alpine rootfs。\n\n")
+        appendOutput("LinuxBox 已启动（内置离线版）。\n")
+        appendOutput("组件随包内置，点「初始化环境」解压即可，全程无需联网。\n\n")
     }
 
     private fun refreshStatus() {
@@ -50,9 +50,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun installComponents() {
-        if (!manager.isContainerReady()) appendOutput("—— 开始安装组件 ——\n")
+        appendOutput("—— 初始化环境 ——\n")
         btnSetup.isEnabled = false
-        downloader.ensureComponents(
+        installer.ensureComponents(
             onLog = { msg -> runOnUiThread { appendOutput(msg + "\n") } },
             onDone = { _, msg ->
                 runOnUiThread {
@@ -66,23 +66,33 @@ class MainActivity : AppCompatActivity() {
 
     private fun startContainer() {
         stopSession()
-        val command: List<String> = if (manager.isContainerReady()) {
-            manager.buildLaunchCommand()
-        } else {
-            appendOutput("［提示］组件未就绪，当前使用本机 shell 演示；请先安装组件。\n")
-            listOf("/system/bin/sh")
+        if (!manager.isContainerReady()) {
+            appendOutput("［提示］环境未初始化，先点「初始化环境」解压内置 rootfs。\n" +
+                "当前退回本机 shell，仅用于验证界面与命令通道。\n")
+            val sess = TerminalSession(
+                onOutput = { runOnUiThread { appendOutput(it) } },
+                onExit = { code -> runOnUiThread { appendOutput("\n[进程退出 code=$code]\n") } }
+            )
+            session = sess
+            sess.start(listOf("/system/bin/sh"))
+            refreshStatus()
+            return
         }
+
         val sess = TerminalSession(
             onOutput = { runOnUiThread { appendOutput(it) } },
             onExit = { code ->
                 runOnUiThread {
                     appendOutput("\n[进程退出 code=$code]\n")
+                    if (code != 0) {
+                        appendOutput("若报 permission denied / exec 失败，多为系统对应用私有目录的执行限制（W^X）所致，请把报错发到 Issues。\n")
+                    }
                     refreshStatus()
                 }
             }
         )
         session = sess
-        sess.start(command)
+        sess.start(manager.buildLaunchCommand())
         refreshStatus()
     }
 
