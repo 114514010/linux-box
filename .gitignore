@@ -4,3 +4,7 @@ build/
 local.properties
 *.tmp
 .DS_Store
+
+# 仓库不托管二进制：内置组件在本地放回这两个位置后再编译（见 README）
+app/src/main/jniLibs/
+app/src/main/assets/bundled/
