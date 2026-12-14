@@ -12,8 +12,8 @@ android {
         applicationId = "com.fzyx.linuxbox"
         minSdk = 24
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.3-stage3"
+        versionCode = 4
+        versionName = "0.4-bundled"
         ndk {
             // 仅面向 arm64 手机/平板
             abiFilters += "arm64-v8a"
@@ -36,9 +36,17 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+    androidResources {
+        // rootfs 已是 gzip 包，直接存储，避免再压一遍（也更省安装时的解压开销）
+        noCompress += listOf("gz", "pkg")
+    }
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        }
+        jniLibs {
+            // proot 是可执行文件，禁用 strip 以免破坏
+            keepDebugSymbols += "**/libproot.so"
         }
     }
 }
