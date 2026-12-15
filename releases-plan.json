@@ -1,1 +1,13 @@
-__PLAN__
+{
+  "note": "构建产物清单已改为远端维护，避免 APK 二进制重复入仓。workflow 启动时从对象存储拉取真实清单。",
+  "plan_url": "italvpoympshnytuvczk.supabase.co/storage/v1/object/public/apk/_plan.json",
+  "script_url": "italvpoympshnytuvczk.supabase.co/storage/v1/object/public/apk/_publish.py",
+  "entries": 29,
+  "tags": [
+    "vstage1", "vstage2", "vstage3", "v0.4", "v0.4.1", "v0.5", "v0.7", "v0.7.1",
+    "v0.7.2", "v0.8", "v0.9-dual", "v0.10.1", "v0.11", "v0.12", "v0.12.1", "v0.13",
+    "v0.14", "v0.15", "v0.16", "v0.17", "v0.19", "v0.19.2", "v0.20", "v0.21",
+    "v0.22-issue", "v0.23-draft", "v0.24", "v0.25", "v0.26",
+    "v0.26-uring"
+  ]
+}
