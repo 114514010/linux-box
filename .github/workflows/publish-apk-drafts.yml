@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - '.github/workflows/publish-apk-drafts.yml'
+      - 'releases-plan.json'
   workflow_dispatch:
 
 permissions:
@@ -12,72 +13,104 @@ permissions:
 jobs:
   publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - name: Publish draft releases
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          set -euo pipefail
+          set -uo pipefail
           python3 - <<'PY'
-          import json, os, subprocess
+          import json, os, subprocess, time
 
           repo = os.environ["GITHUB_REPOSITORY"]
           token = os.environ["GH_TOKEN"]
           plan = json.load(open("releases-plan.json"))
+          print("plan entries:", len(plan), flush=True)
 
-          def run(*a):
-              return subprocess.run(list(a), capture_output=True, text=True)
+          def api(*a, inp=None):
+              return subprocess.run(["gh", "api", *a] + (["--input", "-"] if inp else []),
+                                    input=inp, capture_output=True, text=True, timeout=300)
 
-          r = run("gh", "api", "repos/%s/releases?per_page=100" % repo)
-          rels = json.loads(r.stdout) if r.returncode == 0 else []
+          rels = []
+          for page in (1, 2, 3):
+              r = api("repos/%s/releases?per_page=100&page=%d" % (repo, page))
+              if r.returncode != 0:
+                  print("LIST FAIL", page, (r.stderr or "")[-200:], flush=True)
+                  break
+              chunk = json.loads(r.stdout or "[]")
+              rels += chunk
+              if len(chunk) < 100:
+                  break
           by_tag = {x["tag_name"]: x for x in rels}
-          print("existing releases:", len(rels))
+          print("existing releases:", len(rels), flush=True)
 
+          ok = fail = skip = 0
           for it in plan:
-              tag = it["tag"]
-              name = it["name"]
-              url = it["url"]
-              apk = it["apk"]
-              body = it.get("body", "").replace("\\n", "\n")
-              rel = by_tag.get(tag)
-              if rel is None:
-                  c = run("gh", "api", "repos/%s/releases" % repo, "-X", "POST",
-                          "-f", "tag_name=" + tag, "-f", "name=" + name,
-                          "-f", "body=" + body, "-F", "draft=true")
-                  if c.returncode != 0:
-                      print("CREATE FAIL", tag, (c.stderr or "")[-200:])
+              tag, apk, url, want = it["tag"], it["apk"], it["url"], it.get("size", 0)
+              try:
+                  rel = by_tag.get(tag)
+                  if rel is None:
+                      payload = json.dumps({"tag_name": tag, "name": it["name"],
+                                            "body": it.get("body", ""), "draft": True})
+                      c = api("repos/%s/releases" % repo, "-X", "POST", inp=payload)
+                      if c.returncode != 0:
+                          print("CREATE FAIL", tag, (c.stderr or "")[-300:], flush=True)
+                          fail += 1
+                          continue
+                      rel = json.loads(c.stdout)
+                      by_tag[tag] = rel
+                      print("created", tag, rel["id"], flush=True)
+
+                  rid = rel["id"]
+                  have = {a["name"]: a["size"] for a in rel.get("assets", [])}
+                  if apk in have and (want == 0 or have[apk] == want):
+                      print("asset skip", apk, have[apk], flush=True)
+                      skip += 1
                       continue
-                  rel = json.loads(c.stdout)
-                  by_tag[tag] = rel
-                  print("created", tag, rel["id"])
-              else:
-                  print("exists", tag, rel["id"])
 
-              rid = rel["id"]
-              have = [a["name"] for a in rel.get("assets", [])]
-              if apk in have:
-                  print("asset skip", apk)
-                  continue
+                  path = "/tmp/" + apk
+                  good = False
+                  for attempt in range(1, 4):
+                      if os.path.exists(path):
+                          os.remove(path)
+                      d = subprocess.run(["curl", "-sSL", "--http1.1",
+                                          "--retry", "4", "--retry-all-errors", "--retry-delay", "3",
+                                          "--max-time", "900", "-o", path, url],
+                                         capture_output=True, text=True, timeout=960)
+                      got = os.path.getsize(path) if os.path.exists(path) else 0
+                      if got == want and got > 1024:
+                          good = True
+                          break
+                      print("DL retry", attempt, apk, "got", got, "want", want,
+                            (d.stderr or "")[-120:], flush=True)
+                      time.sleep(3)
+                  if not good:
+                      print("DOWNLOAD FAIL", apk, flush=True)
+                      fail += 1
+                      continue
 
-              path = "/tmp/" + apk
-              d = run("curl", "-sSL", "--retry", "3", "-o", path, url)
-              if d.returncode != 0 or not os.path.exists(path) or os.path.getsize(path) < 1024:
-                  print("DOWNLOAD FAIL", apk, (d.stderr or "")[-200:])
-                  continue
-              size = os.path.getsize(path)
+                  u = subprocess.run(["curl", "-sS", "--http1.1", "--max-time", "1800",
+                                      "-X", "POST",
+                                      "-H", "Authorization: Bearer " + token,
+                                      "-H", "Accept: application/vnd.github+json",
+                                      "-H", "Content-Type: application/octet-stream",
+                                      "--data-binary", "@" + path,
+                                      "https://uploads.github.com/repos/%s/releases/%s/assets?name=%s"
+                                      % (repo, rid, apk)],
+                                     capture_output=True, text=True, timeout=1860)
+                  body = u.stdout or ""
+                  if '"state"' in body:
+                      print("upload OK", apk, want, flush=True)
+                      ok += 1
+                  else:
+                      print("upload FAIL", apk, body[-300:], (u.stderr or "")[-200:], flush=True)
+                      fail += 1
+                  os.remove(path)
+              except Exception as e:
+                  print("EXC", tag, type(e).__name__, str(e)[-200:], flush=True)
+                  fail += 1
 
-              u = run("curl", "-sS", "-X", "POST",
-                      "-H", "Authorization: Bearer " + token,
-                      "-H", "Accept: application/vnd.github+json",
-                      "-H", "Content-Type: application/octet-stream",
-                      "--data-binary", "@" + path,
-                      "https://uploads.github.com/repos/%s/releases/%s/assets?name=%s" % (repo, rid, apk))
-              ok = '"state"' in (u.stdout or "")
-              print("upload", apk, size, "OK" if ok else "FAIL",
-                    "" if ok else ((u.stdout or "")[-200:] + " | " + (u.stderr or "")[-200:]))
-              os.remove(path)
-
-          print("ALL DONE")
+          print("SUMMARY ok=%d skip=%d fail=%d total=%d" % (ok, skip, fail, len(plan)), flush=True)
           PY
