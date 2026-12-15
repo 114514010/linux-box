@@ -12,7 +12,7 @@ permissions:
 jobs:
   publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       - name: Publish draft releases
@@ -24,6 +24,7 @@ jobs:
           import json, os, subprocess
 
           repo = os.environ["GITHUB_REPOSITORY"]
+          token = os.environ["GH_TOKEN"]
           plan = json.load(open("releases-plan.json"))
 
           def run(*a):
@@ -65,13 +66,18 @@ jobs:
               if d.returncode != 0 or not os.path.exists(path) or os.path.getsize(path) < 1024:
                   print("DOWNLOAD FAIL", apk, (d.stderr or "")[-200:])
                   continue
-              print("downloaded", apk, os.path.getsize(path))
+              size = os.path.getsize(path)
 
-              u = run("gh", "api", "-X", "POST",
-                      "repos/%s/releases/%s/assets?name=%s" % (repo, rid, apk),
+              u = run("curl", "-sS", "-X", "POST",
+                      "-H", "Authorization: Bearer " + token,
+                      "-H", "Accept: application/vnd.github+json",
                       "-H", "Content-Type: application/octet-stream",
-                      "--input", path)
-              print("upload", apk, u.returncode, (u.stderr or "")[-200:])
+                      "--data-binary", "@" + path,
+                      "https://uploads.github.com/repos/%s/releases/%s/assets?name=%s" % (repo, rid, apk))
+              ok = '"state"' in (u.stdout or "")
+              print("upload", apk, size, "OK" if ok else "FAIL",
+                    "" if ok else ((u.stdout or "")[-200:] + " | " + (u.stderr or "")[-200:]))
+              os.remove(path)
 
           print("ALL DONE")
           PY
