@@ -12,6 +12,7 @@ permissions:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - name: Publish draft releases
@@ -24,26 +25,53 @@ jobs:
 
           repo = os.environ["GITHUB_REPOSITORY"]
           plan = json.load(open("releases-plan.json"))
-          print("entries:", len(plan))
+
+          def run(*a):
+              return subprocess.run(list(a), capture_output=True, text=True)
+
+          r = run("gh", "api", "repos/%s/releases?per_page=100" % repo)
+          rels = json.loads(r.stdout) if r.returncode == 0 else []
+          by_tag = {x["tag_name"]: x for x in rels}
+          print("existing releases:", len(rels))
 
           for it in plan:
-              tag, name, url, apk = it["tag"], it["name"], it["url"], it["apk"]
-              body = it.get("body", "")
-              view = subprocess.run(["gh", "release", "view", tag, "--repo", repo], capture_output=True)
-              if view.returncode != 0:
-                  r = subprocess.run(
-                      ["gh", "release", "create", tag, "--repo", repo, "--title", name,
-                       "--notes", body, "--draft"],
-                      capture_output=True, text=True)
-                  print("create", tag, "rc=", r.returncode, (r.stdout or "")[-200:], (r.stderr or "")[-300:])
-              path = os.path.join("/tmp", apk)
-              subprocess.run(["curl", "-sSL", "--retry", "3", "-o", path, url], check=True)
-              size = os.path.getsize(path) if os.path.exists(path) else -1
-              print("download", apk, size)
-              if size <= 0:
-                  raise SystemExit("download failed: " + apk)
-              u = subprocess.run(["gh", "release", "upload", tag, path, "--repo", repo, "--clobber"],
-                                 capture_output=True, text=True)
-              print("upload", tag, "rc=", u.returncode, (u.stdout or "")[-200:], (u.stderr or "")[-300:])
-          print("done")
+              tag = it["tag"]
+              name = it["name"]
+              url = it["url"]
+              apk = it["apk"]
+              body = it.get("body", "").replace("\\n", "\n")
+              rel = by_tag.get(tag)
+              if rel is None:
+                  c = run("gh", "api", "repos/%s/releases" % repo, "-X", "POST",
+                          "-f", "tag_name=" + tag, "-f", "name=" + name,
+                          "-f", "body=" + body, "-F", "draft=true")
+                  if c.returncode != 0:
+                      print("CREATE FAIL", tag, (c.stderr or "")[-200:])
+                      continue
+                  rel = json.loads(c.stdout)
+                  by_tag[tag] = rel
+                  print("created", tag, rel["id"])
+              else:
+                  print("exists", tag, rel["id"])
+
+              rid = rel["id"]
+              have = [a["name"] for a in rel.get("assets", [])]
+              if apk in have:
+                  print("asset skip", apk)
+                  continue
+
+              path = "/tmp/" + apk
+              d = run("curl", "-sSL", "--retry", "3", "-o", path, url)
+              if d.returncode != 0 or not os.path.exists(path) or os.path.getsize(path) < 1024:
+                  print("DOWNLOAD FAIL", apk, (d.stderr or "")[-200:])
+                  continue
+              print("downloaded", apk, os.path.getsize(path))
+
+              u = run("gh", "api", "-X", "POST",
+                      "repos/%s/releases/%s/assets?name=%s" % (repo, rid, apk),
+                      "-H", "Content-Type: application/octet-stream",
+                      "--input", path)
+              print("upload", apk, u.returncode, (u.stderr or "")[-200:])
+
+          print("ALL DONE")
           PY
