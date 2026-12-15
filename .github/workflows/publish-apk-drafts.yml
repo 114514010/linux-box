@@ -1,0 +1,49 @@
+name: publish-apk-drafts
+
+on:
+  push:
+    paths:
+      - '.github/workflows/publish-apk-drafts.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish draft releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, subprocess
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          plan = json.load(open("releases-plan.json"))
+          print("entries:", len(plan))
+
+          for it in plan:
+              tag, name, url, apk = it["tag"], it["name"], it["url"], it["apk"]
+              body = it.get("body", "")
+              view = subprocess.run(["gh", "release", "view", tag, "--repo", repo], capture_output=True)
+              if view.returncode != 0:
+                  r = subprocess.run(
+                      ["gh", "release", "create", tag, "--repo", repo, "--title", name,
+                       "--notes", body, "--draft"],
+                      capture_output=True, text=True)
+                  print("create", tag, "rc=", r.returncode, (r.stdout or "")[-200:], (r.stderr or "")[-300:])
+              path = os.path.join("/tmp", apk)
+              subprocess.run(["curl", "-sSL", "--retry", "3", "-o", path, url], check=True)
+              size = os.path.getsize(path) if os.path.exists(path) else -1
+              print("download", apk, size)
+              if size <= 0:
+                  raise SystemExit("download failed: " + apk)
+              u = subprocess.run(["gh", "release", "upload", tag, path, "--repo", repo, "--clobber"],
+                                 capture_output=True, text=True)
+              print("upload", tag, "rc=", u.returncode, (u.stdout or "")[-200:], (u.stderr or "")[-300:])
+          print("done")
+          PY
