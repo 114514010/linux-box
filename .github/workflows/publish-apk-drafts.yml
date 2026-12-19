@@ -1,7 +1,7 @@
 name: publish-apk-drafts
 
 # 构建产物镜像在对象存储，本 workflow 只负责把它搬成 draft release。
-# 清单与脚本地址：web 端可直接下载，无需鉴权。
+# 对象存储基地址放仓库 Secrets（APK_BASE），不写进代码。
 
 on:
   push:
@@ -20,9 +20,14 @@ jobs:
       - name: Fetch plan and publish
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APK_BASE: ${{ secrets.APK_BASE }}
         run: |
           set -euo pipefail
-          BASE="https://italvpoympshnytuvczk.supabase.co/storage/v1/object/public/apk"
+          if [ -z "${APK_BASE:-}" ]; then
+            echo "缺少 APK_BASE secret，请在 Settings → Secrets 里配置" >&2
+            exit 1
+          fi
+          BASE="$APK_BASE"
           curl -sSL --retry 5 --retry-all-errors --retry-delay 3 -o /tmp/_publish.py "$BASE/_publish.py"
           curl -sSL --retry 5 --retry-all-errors --retry-delay 3 -o /tmp/_plan.json "$BASE/_plan.json"
           echo "plan bytes: $(wc -c < /tmp/_plan.json)"
