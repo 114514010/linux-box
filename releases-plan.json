@@ -1,7 +1,7 @@
 {
-  "note": "构建产物清单已改为远端维护，避免 APK 二进制重复入仓。workflow 启动时从对象存储拉取真实清单；对象存储基地址由仓库 Secrets 的 APK_BASE 提供，此处不写具体域名。",
-  "plan_url": "${APK_BASE}/_plan.json",
-  "script_url": "${APK_BASE}/_publish.py",
+  "note": "构建产物清单已改为远端维护，避免 APK 二进制重复入仓。workflow 启动时从对象存储拉取真实清单；基地址直接写在 workflow 里（公开桶路径，非凭证）。",
+  "plan_url": "/storage/v1/object/public/apk/_plan.json",
+  "script_url": "/storage/v1/object/public/apk/_publish.py",
   "entries": 29,
   "tags": [
     "vstage1", "vstage2", "vstage3", "v0.4", "v0.4.1", "v0.5", "v0.7", "v0.7.1",
