@@ -1,41 +1,69 @@
-# 组件清单（外部直连，不入库）
+# 组件清单（不入库）
 
-本仓库**不托管二进制组件**。下列组件由 APK 首次运行时从公开直连源下载，落到应用私有目录。
-本清单记录快照信息，仅用于核对来源、大小与校验和；源滚动更新后，以实际下载文件为准。
+本仓库**不托管任何二进制**。构建可用 APK 所需的素材分三类：
 
-## 1. proot（用户态 chroot / 绑定挂载）
+| 类别 | 入仓 | 落点 |
+| --- | --- | --- |
+| QEMU 虚拟机素材 | 否 | `app/src/main/assets/vm/` |
+| Alpine rootfs | 否 | `app/src/main/assets/bundled/` |
+| proot | 否 | `app/src/main/jniLibs/arm64-v8a/` |
+
+均已在 `.gitignore` 排除（按审计 L-2：仓库只存文本与脚本，不存二进制）。
+
+## 1. QEMU 虚拟机素材
+
+合计 73,386,719 字节。
+
+| 文件 | 字节 | 说明 |
+| --- | --- | --- |
+| `vm/bin/qemu-system-aarch64` | 30,352,224 | QEMU 9.1.2，aarch64 静态构建 |
+| `vm/lib/`（52 个 .so） | 约 29.4 MB | musl loader + 依赖（libnuma / libseccomp / libbpf / liburing 等） |
+| `vm/kernel/Image` | 9,675,264 | Linux 6.12.115-0-virt |
+| `vm/kernel/initramfs` | 4,186,399 | 引导用 initramfs |
+
+**`vm/lib/liburing.so.2` 是打过补丁的**：把 5 个被 qemu 引用的入口（`io_uring_queue_init` 0x1e7c、`io_uring_queue_exit` 0x1f04、`__io_uring_get_cqe` 0x2f6c、`io_uring_submit` 0x315c、`io_uring_submit_and_wait` 0x3184）各写成 `mov w0,#-38; ret`（返回 `-ENOSYS`）。原因：Android seccomp 把 `io_uring_setup`（syscall 425）列为 `KILL_PROCESS`，不屏蔽就会得到 `code=159`。
+
+校验值：
 
 | 项 | 值 |
 | --- | --- |
-| 落地文件名 | `proot` |
-| 架构 | ARM aarch64（静态链接 ELF） |
-| 来源仓库 | github.com/selkies-project/proot-next |
-| 资产 | Release `latest/download/proot-aarch64` |
-| 快照版本 | 0.3.11 |
-| 快照大小 | 7,551,168 字节 |
-| 快照 SHA-256 | `dc87e02bbd233bb1739b5698bda0afe02f5f467df368486ae2af2c72a8d8823f` |
-| APK 落地路径 | `filesDir/bin/proot`（下载后 chmod 755） |
-| 备注 | 下载时校验 ELF 魔数 `7f 45 4c 46`；arm64 真机兼容性需实机验证 |
+| 补丁版 md5 | `0d521d421985e5b96dbe9234fc2c5db3` |
+| 文件大小 | 67,400 字节（与未补丁版相同，只能用 md5 区分） |
 
-## 2. Alpine rootfs（Linux 根文件系统）
+素材内容一改，必须同步抬高 `VmManager.version`，否则已安装过的设备不会重解压（当前值 `vm-2`）。
+
+## 2. Alpine rootfs
+
+| 文件 | 字节 | 说明 |
+| --- | --- | --- |
+| `bundled/rootfs.zip` | 4,190,294 | Alpine aarch64 rootfs，已解压形态的 zip |
+| `bundled/meta.txt` | 12,769 | 符号链接（`L`）与执行位（`X`）清单 |
+| `bundled/list.txt` | 2,655 | 文件清单，装完逐项核对 |
+
+不用 tar.gz 是因为 toybox tar 对 pax / 符号链接支持不稳；不用 assets 目录树逐文件复制是因为 aapt 会弄坏个别 `*.so*`。
+
+**兜底下载源**（仅当内置缺失时启用，钉死版本目录并强制 sha256）：
 
 | 项 | 值 |
 | --- | --- |
-| 落地归档 | `alpine-rootfs.tar.gz`（用完即删） |
-| 架构 | ARM aarch64 |
-| 来源镜像 | dl-cdn.alpinelinux.org |
-| 路径 | `alpine/latest-stable/releases/aarch64/alpine-minirootfs-3.25.0-aarch64.tar.gz` |
-| 快照大小 | 4,043,683 字节（解压后约 8.9 MB） |
-| 快照 SHA-256 | `d5b86450b26f7c28fd3a9384615e5b7054d1fb16addcabd8444478598dfb7672` |
-| APK 落地路径 | 解压到 `filesDir/rootfs` |
-| 备注 | 下载时校验 gzip 魔数 `1f 8b`；用 toybox `tar -xzf` 解压 |
+| 路径 | `alpine/v3.25/releases/aarch64/alpine-minirootfs-3.25.0-aarch64.tar.gz` |
+| SHA-256 | `d5b86450b26f7c28fd3a9384615e5b7054d1fb16addcabd8444478598dfb7672` |
+| 代码位置 | `ComponentInstaller.ROOTFS_SHA256` |
 
-## 阶段三组件（Box64 / Wine）
+## 3. proot
+
+| 文件 | 字节 | 说明 |
+| --- | --- | --- |
+| `jniLibs/arm64-v8a/libproot.so` | 1,479,432 | 内置 proot，随包进 `nativeLibraryDir` 直接执行，不释放 |
+| `jniLibs/arm64-v8a/libprootx.so` | 7,551,168 | proot-next 0.3.11（备用引擎） |
+
+## 4. 阶段三组件（Box64 / Wine）
 
 - 暂不下载、不打包。接入点见 `app/src/main/assets/scripts/install-box64-wine.sh`。
 - 需在容器内自行获取 aarch64 的 Box64 与 Wine 构建；本工程不提供这些二进制。
 
-## 校验说明
+## 校验方式
 
-- 代码侧只做魔数校验（ELF / gzip），不强制比对上表 SHA-256，以免源滚动更新后误报失败。
-- 如需严格校验，可在 `ComponentDownloader` 中按本清单哈希补充校验逻辑。
+- **强制 sha256**：兜底下载必须先过 sha256 比对再落地，不符则删除临时文件并报错（`ComponentInstaller.downloadBinary` 的 `expectSha256` 参数）。审计 L-2 / LW-4 要求的“不再只验魔数”已落地。
+- 魔数校验（ELF `7f 45 4c 46` / gzip `1f 8b`）仍保留，作为快速失败的前置拦截。
+- 内置素材不走下载，完整性由 APK 签名保证。
