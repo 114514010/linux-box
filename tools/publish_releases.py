@@ -19,6 +19,9 @@ REPO = os.environ["GITHUB_REPOSITORY"]
 TOKEN = os.environ["GH_TOKEN"]
 
 SHA256 = {
+    "LinuxBox-0.27-uring2-arm64.apk": "1c3792591d8313d3624c8071fb0c2e1aac6d057ddb9ee3986cadd91502083edc",
+    "LinuxBox-0.28-audit-arm64.apk": "796697849742d45a3dcc8a48923fe860e0849e56ba07b41a917156f19128ba1f",
+    "LinuxBox-0.29-lint-arm64.apk": "4e86a68ef1e41eb1663a6faf0c32fff9256a89ebc48473fc55964a8da48f2cee",
     "LinuxBox-stage1-arm64-debug.apk": "5da8aa7d9484dbf19358a74dea5d6d9ea3f101a6fde1e359ae48987d2207b0ac",
     "LinuxBox-stage2-arm64-debug.apk": "9ce107cc0d9936c9eccce992b21c09e67b106a88fba9f7f0493c39927e30407f",
     "LinuxBox-stage3-arm64-debug.apk": "e6d4e5b2f3e87a747b356cc902f689a971aafd84f75adee4370c5eb3d105f475",
