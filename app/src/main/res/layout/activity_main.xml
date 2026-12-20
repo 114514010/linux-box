@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+<LinearLayout
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
@@ -14,12 +18,26 @@
         android:textStyle="bold"
         android:text="@string/status_check" />
 
-    <Button
-        android:id="@+id/btnSetup"
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginVertical="4dp"
-        android:text="@string/setup_components" />
+        android:orientation="horizontal"
+        android:layout_marginVertical="4dp">
+
+        <Button
+            android:id="@+id/btnSetup"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="2"
+            android:text="@string/setup_components" />
+
+        <Button
+            android:id="@+id/btnLog"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="提交日志" />
+    </LinearLayout>
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -32,7 +50,7 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="@string/start_container" />
+            android:text="模拟容器（安全）" />
 
         <Button
             android:id="@+id/btnStop"
@@ -41,6 +59,18 @@
             android:layout_weight="1"
             android:text="@string/stop_container" />
     </LinearLayout>
+
+    <Button
+        android:id="@+id/btnReal"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="内核级虚拟机（QEMU）" />
+
+    <Button
+        android:id="@+id/btnDiag"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="QEMU 诊断（分步自检）" />
 
     <ScrollView
         android:id="@+id/scroll"
@@ -70,7 +100,10 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:hint="@string/hint_command"
-            android:inputType="textNoSuggestions"
+            android:inputType="text|textNoSuggestions"
+            android:imeOptions="actionSend"
+            android:maxLines="1"
+            android:singleLine="true"
             android:textColor="@android:color/white"
             android:textColorHint="#888888" />
 
@@ -82,3 +115,55 @@
     </LinearLayout>
 
 </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/loadingMask"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:gravity="center"
+        android:background="#F2000000"
+        android:clickable="true"
+        android:focusable="true"
+        android:visibility="gone">
+
+        <ProgressBar
+            android:id="@+id/loadingBar"
+            style="?android:attr/progressBarStyleLarge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:indeterminateTint="#FF6A00" />
+
+        <TextView
+            android:id="@+id/loadingTitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="18dp"
+            android:text="正在启动虚拟机…"
+            android:textColor="#FFFFFFFF"
+            android:textSize="17sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/loadingDetail"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:paddingHorizontal="28dp"
+            android:gravity="center"
+            android:text=""
+            android:textColor="#FF9E9E9E"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/loadingElapsed"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="已等待 0 秒"
+            android:textColor="#FF6A00"
+            android:textSize="13sp" />
+    </LinearLayout>
+
+</FrameLayout>
+
