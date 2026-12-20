@@ -51,21 +51,33 @@ class ContainerManager(private val context: Context) {
 
     fun prepareAssets() {
         scriptsDir.mkdirs()
-        copyAssetIfMissing("scripts/start-container.sh", containerScript)
-        copyAssetIfMissing("scripts/install-box64-wine.sh", File(scriptsDir, "install-box64-wine.sh"))
+        copyAssetIfChanged("scripts/start-container.sh", containerScript)
+        copyAssetIfChanged("scripts/install-box64-wine.sh", File(scriptsDir, "install-box64-wine.sh"))
         runCatching { containerScript.setExecutable(true, false) }
     }
 
-    private fun copyAssetIfMissing(assetPath: String, target: File) {
-        if (target.exists()) return
-        // 先写 .tmp 再 rename：中途被杀只留下 .tmp，不会让"存在即跳过"锁死半截文件
+    /**
+     * 把资产脚本同步到 [target]。
+     *
+     * 审计 L-12：原实现是「存在即跳过」+ 非原子写，两个后果——
+     * 中途被杀留下半截脚本且永远不再修；APK 升级后脚本改了也不会生效。
+     * 现在先整段读进内存、与目标逐字节比对，不同才写；
+     * 写入一律先落 .tmp 再 rename，rename 失败则覆盖兜底。
+     */
+    private fun copyAssetIfChanged(assetPath: String, target: File) {
+        val bytes = runCatching {
+            context.assets.open(assetPath).use { it.readBytes() }
+        }.getOrNull() ?: return
+
+        if (target.isFile && target.length() == bytes.size.toLong()) {
+            val same = runCatching { target.readBytes().contentEquals(bytes) }.getOrDefault(false)
+            if (same) return
+        }
+
         val tmp = File(target.parentFile, target.name + ".tmp")
         runCatching {
-            context.assets.open(assetPath).use { input ->
-                tmp.outputStream().use { output -> input.copyTo(output) }
-            }
-            if (tmp.exists() && !tmp.renameTo(target)) {
-                target.delete()
+            tmp.outputStream().use { it.write(bytes) }
+            if (!tmp.renameTo(target)) {
                 tmp.copyTo(target, overwrite = true)
                 tmp.delete()
             }
@@ -130,6 +142,7 @@ class ContainerManager(private val context: Context) {
      * 容器启动命令。proot 绑定 /dev、/sys 后切进 rootfs。
      * 审计 L-6：不再 --bind /proc——绑宿主 /proc 会让容器内任何网上拿来的
      * install 脚本都能读到宿主进程与 /proc/self/environ；/proc 交给 proot 自己的伪实现。
+     * 阶段三：进容器后由脚本调用 Box64 + Wine 运行 Win32 程序。
      */
     fun buildLaunchCommand(useNext: Boolean = false): List<String> {
         return if (useNext) {
