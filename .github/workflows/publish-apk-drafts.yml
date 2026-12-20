@@ -1,12 +1,13 @@
 name: publish-apk-drafts
 
-# 构建产物镜像在对象存储，本 workflow 只负责把它搬成 draft release。
-# 注：此处不依赖 APK_BASE secret。如果以后要改成从 Secrets 读（APK_BASE），
-# 需先在 Settings → Secrets 里建好同名 secret，否则 workflow 会直接失败。
+# 审计 C-1 修复：只执行仓库内的 tools/publish_releases.py。
+# 不再从对象存储 curl 脚本、再以写权限 token 执行。
+# 产物完整性由脚本内写死的 sha256 表保证；清单里出现表外条目一律拒绝。
 
 on:
   push:
     paths:
+      - 'tools/publish_releases.py'
       - '.github/workflows/publish-apk-drafts.yml'
   workflow_dispatch:
 
@@ -18,13 +19,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
-      - name: Fetch plan and publish
+      - uses: actions/checkout@v4
+      - name: Sync draft releases
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          BASE="https://italvpoympshnytuvczk.supabase.co/storage/v1/object/public/apk"
-          curl -sSL --retry 5 --retry-all-errors --retry-delay 3 -o /tmp/_publish.py "$BASE/_publish.py"
-          curl -sSL --retry 5 --retry-all-errors --retry-delay 3 -o /tmp/_plan.json "$BASE/_plan.json"
-          echo "plan bytes: $(wc -c < /tmp/_plan.json)"
-          python3 /tmp/_publish.py
+          python3 tools/publish_releases.py
