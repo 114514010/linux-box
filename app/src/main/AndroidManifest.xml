@@ -6,14 +6,25 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <application
-        android:allowBackup="true"
+        android:allowBackup="false"
+        android:fullBackupContent="@xml/backup_rules_legacy"
+        android:dataExtractionRules="@xml/backup_rules"
+        android:extractNativeLibs="true"
         android:label="@string/app_name"
         android:theme="@style/Theme.LinuxBox"
         android:requestLegacyExternalStorage="false">
+        <!-- 审计 L-3：allowBackup 置 false。原来的 true 会把 filesDir/rootfs、
+             scripts 以及用户日后放进容器的 SSH 私钥、.bash_history 全部带进备份池。
+             两份 xml 再全量排除一遍，双保险。 -->
+        <!-- 审计 L-4：extractNativeLibs="true"，保证 libproot.so 真的落在
+             nativeLibraryDir 下，而不是只 mmap 在 APK 里。 -->
+        <!-- 审计 L-14：原先只锁竖屏、不声明 configChanges，分屏/折叠屏展开会重建
+             Activity → onDestroy → stopSession() 把容器会话杀掉。 -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:screenOrientation="portrait">
+            android:screenOrientation="portrait"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode|density">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
