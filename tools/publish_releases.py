@@ -1,20 +1,29 @@
 #!/usr/bin/env python3
 """把对象存储里的构建产物同步成 GitHub draft release。
 
-安全约束（审计 C-1）：
-  - 本脚本随仓库提交，CI 只执行仓库里的这份，不再 curl 远端脚本。
-  - 产物清单（tag/name）来自对象存储，但**每个 APK 的 sha256 表写死在本文件里**，
-    清单里出现表外条目一律拒绝。所以“能改桶”不等于“能决定 release 里放什么”。
-发版流程：换 APK 时先更新下面的 SHA256，再提交。
+安全约束：
+  - 本脚本随仓库提交，CI 只执行仓库里的这份，不再 curl 远端脚本。（审计 L-1）
+  - 每个 APK 的 sha256 写死在本文件里，清单里出现表外条目一律 REJECT。
+    所以“能写桶”不等于“能决定 release 里放什么”。
+  - 桶里的 _plan.json 不属于信任域（审计 LW-2）：条目数、单条字节数、
+    字段类型/长度/字符集全部有上限，超限直接整批拒绝，不让 CI 被拖死。
+  - tag / name 做格式校验后才进 release 元数据（审计 LW-3）。
+  - token 不进 argv（审计 LW-5），放到 600 权限的 curl 配置文件里。
+
+发版流程：换 APK 时先更新 SHA256，再提交。
 """
 
+import hashlib
 import json
 import os
+import re
 import subprocess
 import time
 import urllib.request
 
-BASE = "https://italvpoympshnytuvczk.supabase.co/storage/v1/object/public/apk/"
+# 审计 L-11 附带：桶地址不由仓库写死，可用 repo variable / secret 覆盖（APK_BASE）。
+DEFAULT_BASE = "https://italvpoympshnytuvczk.supabase.co/storage/v1/object/public/apk/"
+BASE = os.environ.get("APK_BASE") or DEFAULT_BASE
 REPO = os.environ["GITHUB_REPOSITORY"]
 TOKEN = os.environ["GH_TOKEN"]
 
@@ -53,6 +62,15 @@ SHA256 = {
     "LinuxBox-0.26-uring-arm64.apk": "b2cf52d8f18a82b3801e520a51180f05c25c77b2054dafd4b0ba7e8e098607cb",
 }
 
+# 审计 LW-2 / LW-3：桶里的 _plan.json 不属于信任域。
+# 它能做的只有“报菜名”，所以每个字段都要有上限，不正常就整批拒绝。
+MAX_PLAN_ENTRIES = 200
+MAX_PLAN_BYTES = 512 * 1024
+MAX_APK_BYTES = 200 * 1024 * 1024
+NAME_MAX = 120
+TAG_RE = re.compile(r"^v[A-Za-z0-9][A-Za-z0-9._-]{0,39}$")
+APK_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,119}\.apk$")
+
 
 def api(*args, inp=None):
     cmd = ["gh", "api", *args] + (["--input", "-"] if inp else [])
@@ -60,7 +78,6 @@ def api(*args, inp=None):
 
 
 def sha256_of(path):
-    import hashlib
     h = hashlib.sha256()
     with open(path, "rb") as f:
         for chunk in iter(lambda: f.read(65536), b""):
@@ -68,9 +85,63 @@ def sha256_of(path):
     return h.hexdigest()
 
 
+def load_plan():
+    req = urllib.request.Request(BASE + "_plan.json", headers={"User-Agent": "linux-box-publish"})
+    with urllib.request.urlopen(req, timeout=120) as r:
+        raw = r.read(MAX_PLAN_BYTES + 1)
+    if len(raw) > MAX_PLAN_BYTES:
+        raise SystemExit("REJECT plan too large (> %d bytes)" % MAX_PLAN_BYTES)
+    plan = json.loads(raw.decode("utf-8"))
+    if not isinstance(plan, list):
+        raise SystemExit("REJECT plan is not a list")
+    if len(plan) > MAX_PLAN_ENTRIES:
+        raise SystemExit("REJECT plan has %d entries (> %d)" % (len(plan), MAX_PLAN_ENTRIES))
+    return plan
+
+
+def sanitize(it):
+    """把一条 plan 收缩成可信字段；任一项不合规就返回 None。"""
+    if not isinstance(it, dict):
+        return None
+    tag = it.get("t")
+    apk = it.get("a")
+    name = it.get("n")
+    size = it.get("s", 0)
+    if not isinstance(tag, str) or not TAG_RE.match(tag):
+        return None
+    if not isinstance(apk, str) or not APK_RE.match(apk):
+        return None
+    if name is not None and (
+        not isinstance(name, str)
+        or len(name) > NAME_MAX
+        or any(ord(c) < 32 for c in name)
+    ):
+        return None
+    if isinstance(size, bool) or not isinstance(size, int) or size < 0 or size > MAX_APK_BYTES:
+        return None
+    return {"t": tag, "a": apk, "n": name or ("LinuxBox " + tag), "s": size}
+
+
+def curl_config_with_token():
+    """审计 LW-5：Authorization 不放 argv（runner 上其他进程能读 /proc/pid/cmdline）。"""
+    path = "/tmp/.lb_curlrc"
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write('header = "Authorization: Bearer %s"\n' % TOKEN)
+    return path
+
+
 def main():
-    plan = json.loads(urllib.request.urlopen(BASE + "_plan.json", timeout=120).read().decode("utf-8"))
-    print("plan entries:", len(plan), flush=True)
+    raw_plan = load_plan()
+    print("plan entries:", len(raw_plan), flush=True)
+
+    plan = []
+    for idx, it in enumerate(raw_plan):
+        clean = sanitize(it)
+        if clean is None:
+            print("REJECT malformed entry #%d" % idx, flush=True)
+            raise SystemExit(1)
+        plan.append(clean)
 
     rels = []
     for page in (1, 2, 3):
@@ -85,85 +156,89 @@ def main():
     by_tag = {x["tag_name"]: x for x in rels}
     print("existing releases:", len(rels), flush=True)
 
+    cfg = curl_config_with_token()
     ok = fail = skip = 0
-    for it in plan:
-        tag = it.get("t")
-        apk = it.get("a")
-        want_sha = SHA256.get(apk)
-        if not tag or not apk:
-            print("BAD ENTRY", it, flush=True)
-            fail += 1
-            continue
-        if not want_sha:
-            print("REJECT not in sha256 table:", tag, apk, flush=True)
-            fail += 1
-            continue
-        try:
-            rel = by_tag.get(tag)
-            if rel is None:
-                payload = json.dumps({
-                    "tag_name": tag,
-                    "name": it.get("n") or ("LinuxBox " + tag),
-                    "body": "LinuxBox 历史构建（%s）。草稿版本，待真机验证后再正式发布。" % tag,
-                    "draft": True,
-                })
-                c = api("repos/%s/releases" % REPO, "-X", "POST", inp=payload)
-                if c.returncode != 0:
-                    print("CREATE FAIL", tag, (c.stderr or "")[-300:], flush=True)
+    try:
+        for it in plan:
+            tag, apk = it["t"], it["a"]
+            want_sha = SHA256.get(apk)
+            if not want_sha:
+                print("REJECT not in sha256 table:", tag, apk, flush=True)
+                fail += 1
+                continue
+            try:
+                rel = by_tag.get(tag)
+                if rel is None:
+                    payload = json.dumps({
+                        "tag_name": tag,
+                        "name": it["n"],
+                        "body": "LinuxBox 历史构建（%s）。草稿版本，待真机验证后再正式发布。" % tag,
+                        "draft": True,
+                    })
+                    c = api("repos/%s/releases" % REPO, "-X", "POST", inp=payload)
+                    if c.returncode != 0:
+                        print("CREATE FAIL", tag, (c.stderr or "")[-300:], flush=True)
+                        fail += 1
+                        continue
+                    rel = json.loads(c.stdout)
+                    by_tag[tag] = rel
+                    print("created", tag, rel["id"], flush=True)
+
+                rid = rel["id"]
+                have = {a["name"]: a["size"] for a in rel.get("assets", [])}
+                want_size = it["s"]
+                if apk in have and (want_size == 0 or have[apk] == want_size):
+                    print("asset skip", apk, have[apk], flush=True)
+                    skip += 1
+                    continue
+
+                path = "/tmp/" + apk
+                good = False
+                for attempt in (1, 2, 3):
+                    if os.path.exists(path):
+                        os.remove(path)
+                    d = subprocess.run(
+                        ["curl", "-sSL", "--http1.1", "--retry", "4", "--retry-all-errors",
+                         "--retry-delay", "3", "--max-time", "900",
+                         "--max-filesize", str(MAX_APK_BYTES),
+                         "-o", path, BASE + apk],
+                        capture_output=True, text=True, timeout=960)
+                    got_size = os.path.getsize(path) if os.path.exists(path) else 0
+                    if got_size > 1024 and sha256_of(path) == want_sha:
+                        good = True
+                        break
+                    print("download/verify retry", attempt, apk, "size", got_size,
+                          (d.stderr or "")[-120:], flush=True)
+                    time.sleep(3)
+                if not good:
+                    print("VERIFY FAIL", apk, flush=True)
                     fail += 1
                     continue
-                rel = json.loads(c.stdout)
-                by_tag[tag] = rel
-                print("created", tag, rel["id"], flush=True)
 
-            rid = rel["id"]
-            have = {a["name"]: a["size"] for a in rel.get("assets", [])}
-            want_size = it.get("s", 0)
-            if apk in have and (want_size == 0 or have[apk] == want_size):
-                print("asset skip", apk, have[apk], flush=True)
-                skip += 1
-                continue
-
-            path = "/tmp/" + apk
-            good = False
-            for attempt in (1, 2, 3):
-                if os.path.exists(path):
-                    os.remove(path)
-                d = subprocess.run(
-                    ["curl", "-sSL", "--http1.1", "--retry", "4", "--retry-all-errors",
-                     "--retry-delay", "3", "--max-time", "900", "-o", path, BASE + apk],
-                    capture_output=True, text=True, timeout=960)
-                got_size = os.path.getsize(path) if os.path.exists(path) else 0
-                if got_size > 1024 and sha256_of(path) == want_sha:
-                    good = True
-                    break
-                print("download/verify retry", attempt, apk, "size", got_size,
-                      (d.stderr or "")[-120:], flush=True)
-                time.sleep(3)
-            if not good:
-                print("VERIFY FAIL", apk, flush=True)
+                u = subprocess.run(
+                    ["curl", "-K", cfg, "-sS", "--http1.1", "--max-time", "1800",
+                     "-X", "POST",
+                     "-H", "Accept: application/vnd.github+json",
+                     "-H", "Content-Type: application/octet-stream",
+                     "--data-binary", "@" + path,
+                     "https://uploads.github.com/repos/%s/releases/%s/assets?name=%s" % (REPO, rid, apk)],
+                    capture_output=True, text=True, timeout=1860)
+                body = u.stdout or ""
+                if '"state"' in body:
+                    print("upload OK", apk, flush=True)
+                    ok += 1
+                else:
+                    print("upload FAIL", apk, body[-300:], (u.stderr or "")[-200:], flush=True)
+                    fail += 1
+                os.remove(path)
+            except Exception as e:
+                print("EXC", tag, type(e).__name__, str(e)[-200:], flush=True)
                 fail += 1
-                continue
-
-            u = subprocess.run(
-                ["curl", "-sS", "--http1.1", "--max-time", "1800", "-X", "POST",
-                 "-H", "Authorization: Bearer " + TOKEN,
-                 "-H", "Accept: application/vnd.github+json",
-                 "-H", "Content-Type: application/octet-stream",
-                 "--data-binary", "@" + path,
-                 "https://uploads.github.com/repos/%s/releases/%s/assets?name=%s" % (REPO, rid, apk)],
-                capture_output=True, text=True, timeout=1860)
-            body = u.stdout or ""
-            if '"state"' in body:
-                print("upload OK", apk, flush=True)
-                ok += 1
-            else:
-                print("upload FAIL", apk, body[-300:], (u.stderr or "")[-200:], flush=True)
-                fail += 1
-            os.remove(path)
-        except Exception as e:
-            print("EXC", tag, type(e).__name__, str(e)[-200:], flush=True)
-            fail += 1
+    finally:
+        try:
+            os.remove(cfg)
+        except OSError:
+            pass
 
     print("SUMMARY ok=%d skip=%d fail=%d total=%d" % (ok, skip, fail, len(plan)), flush=True)
     if fail:
