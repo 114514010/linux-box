@@ -74,6 +74,8 @@ app/src/main/assets/bundled/rootfs.zip         # Alpine aarch64 rootfs
 
 已发布的 APK 见 Releases（全部为 draft，真机验证后才转正）。
 
+**本仓库不含任何 CI / 自动发布流程**：没有 workflow、没有机器人替你建 release。发版是手工动作——传 APK、建 draft、挂资产都由人来做。`tools/publish_releases.py` 只作为需要批量同步时的手动工具保留，不随 push 自动运行。
+
 技术栈：Kotlin 1.9.25、AGP 8.7.3、compileSdk 36、targetSdk 28、minSdk 26、仅 `arm64-v8a`。
 
 ## 安全与审计修复
@@ -82,7 +84,7 @@ app/src/main/assets/bundled/rootfs.zip         # Alpine aarch64 rootfs
 
 | 编号 | 问题 | 状态 |
 | --- | --- | --- |
-| L-1 | 发布 workflow 执行外部脚本、无哈希校验 | 只跑仓内 `tools/publish_releases.py`，sha256 白名单 |
+| L-1 | 发布 workflow 执行外部脚本、无哈希校验 | workflow 已整体删除，不存在自动化发布链路 |
 | L-2 | 组件下载只验魔数、proot 钉 `latest` | 全路径强制 sha256，版本目录钉死 |
 | L-3 | `allowBackup="true"` 会把容器内容备份出去 | `false` + 两套备份规则全排除 |
 | L-4 | 原生库打包方式未显式声明 | `extractNativeLibs` + `useLegacyPackaging` |
@@ -93,7 +95,7 @@ app/src/main/assets/bundled/rootfs.zip         # Alpine aarch64 rootfs
 | L-9 | 终端每行全量重排版（O(n²)） | 50 ms 合并渲染 + 20 万字符上限 |
 | L-10 | 两份重复下载实现 | 合并为单份，删除 `ComponentDownloader.kt` |
 | L-11 | `releases-plan.json` 暴露控制面 | 删除 |
-| LW-2 | `_plan.json` 可被塞入海量条目拖死 CI | 条数 + 单条长度校验 |
+| LW-2 | `_plan.json` 可被塞入海量条目拖死 CI | 已无 CI；手动跑脚本时仍做条数与长度校验 |
 | LW-3 | tag / name 未校验 | 正则与长度校验 |
 | LW-4 | 兜底下载只看 gzip 魔数 | 配合 sha256 校验 |
 | LW-5 | token 出现在 argv（`ps` 可见） | 写入 600 权限配置文件，不进军行 |
