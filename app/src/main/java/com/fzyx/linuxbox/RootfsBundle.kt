@@ -13,7 +13,7 @@ import java.util.zip.ZipInputStream
  *   assets/bundled/list.txt   应当出现的实体文件清单，用于装完核对
  *
  * 为什么不用 tar.gz：Android 的 toybox tar 对 pax/符号链接支持不稳，报 code=1。
- * 为什么不用 assets 目录树逐文件拄：aapt 打包后个别 `*.so*` 资源在部分设备上
+ * 为什么不用 assets 目录树逐文件抄：aapt 打包后个别 `*.so*` 资源在部分设备上
  * 复制会失败（实测 lib/ld-musl-aarch64.so.1、usr/lib/libz.so.1.4），
  * 改成单个 zip + ZipInputStream 读，稳定且快。
  */
