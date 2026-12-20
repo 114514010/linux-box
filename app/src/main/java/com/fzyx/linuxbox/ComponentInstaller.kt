@@ -13,9 +13,6 @@ import java.net.URL
  *  - proot ：jniLibs/arm64-v8a/libproot.so（随包进入 nativeLibraryDir，无需释放）
  *
  * 兜底：若内置 rootfs 缺失（例如源码裁剪版构建），才回落到外部直连下载。
- *
- * 审计 L-2 / L-10：与已删除的 ComponentDownloader 合并为单一实现，
- * 且所有下载路径都强制 sha256 校验（不再只验魔数）。
  */
 class ComponentInstaller(
     private val context: Context,
@@ -48,7 +45,7 @@ class ComponentInstaller(
 
                 if (bundle.needsInstall(manager.rootfsDir)) {
                     if (bundle.isBundled()) {
-                        onLog("释放内置 rootfs（已预解压，直接拄文件）…")
+                        onLog("释放内置 rootfs（已预解压，直接抄文件）…")
                         bundle.install(manager.rootfsDir, onLog)
                     } else if (manager.hasBundledRootfs()) {
                         onLog("从内置资源解压 rootfs…")
@@ -175,7 +172,6 @@ class ComponentInstaller(
         } catch (e: Exception) {
             onLog("内置解包器失败（${e.message}），回退系统 tar")
         }
-        // 审计 L-13：旧 ROM 可能没有 toybox tar，先判断再给可读提示，不直接抛 code=127
         val tarBin = File("/system/bin/tar")
         if (!tarBin.exists()) {
             throw IllegalStateException(
