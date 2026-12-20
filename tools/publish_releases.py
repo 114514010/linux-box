@@ -21,9 +21,18 @@ import subprocess
 import time
 import urllib.request
 
-# 审计 L-11 附带：桶地址不由仓库写死，可用 repo variable / secret 覆盖（APK_BASE）。
-DEFAULT_BASE = "https://italvpoympshnytuvczk.supabase.co/storage/v1/object/public/apk/"
-BASE = os.environ.get("APK_BASE") or DEFAULT_BASE
+# 审计 L-11 附带：桶地址不写进仓库，由 repo variable APK_BASE 提供。
+# 刻意不设默认值——给默认值等于把存储项目 ref 印在公开仓库里，那是攻击面。
+BASE = (os.environ.get("APK_BASE") or "").strip()
+if not BASE:
+    raise SystemExit(
+        "APK_BASE 未设置，拒绝继续。\n"
+        "在仓库 Settings → Secrets and variables → Actions → Variables 里新增 APK_BASE，\n"
+        "值为对象存储中公开只读的 APK 目录（以 / 结尾）。\n"
+        "本脚本不提供内置默认值：默认值会把存储项目标识写进公开仓库。"
+    )
+if not BASE.endswith("/"):
+    BASE += "/"
 REPO = os.environ["GITHUB_REPOSITORY"]
 TOKEN = os.environ["GH_TOKEN"]
 
