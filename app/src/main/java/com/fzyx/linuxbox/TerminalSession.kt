@@ -6,6 +6,9 @@ import java.io.OutputStreamWriter
 
 /**
  * 子进程终端会话：启动命令、异步读取输出、向 stdin 写命令。
+ *
+ * 审计 L-7：工作目录不再取 `user.dir`（Android 上是进程启动目录，通常是 "/"，
+ * 不可写会让 exec 直接失败），改为由调用方显式传入可写目录，不传则不设。
  */
 class TerminalSession(
     private val onOutput: (String) -> Unit,
@@ -19,12 +22,13 @@ class TerminalSession(
     val isRunning: Boolean
         get() = process?.isAlive == true
 
-    fun start(command: List<String>) {
+    fun start(command: List<String>, env: Map<String, String> = emptyMap(), cwd: java.io.File? = null) {
         if (isRunning) return
         val pb = ProcessBuilder(command)
         pb.redirectErrorStream(true)
-        // 继承环境变量；user.dir 为空时沿用进程默认工作目录
-        System.getProperty("user.dir")?.let { pb.directory(java.io.File(it)) }
+        pb.environment().putAll(env)
+        // 只接受调用方给的目录，且必须是真实存在的目录。
+        cwd?.let { if (it.isDirectory) pb.directory(it) }
         val p = pb.start()
         process = p
         reader = BufferedReader(InputStreamReader(p.inputStream))
