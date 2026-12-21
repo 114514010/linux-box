@@ -25,7 +25,8 @@ class VmManager(private val ctx: Context) {
 
     private val versionMark = File(vmDir, ".vm_version")
     // 每次替换 assets/vm 里的任何二进制都要抬这个值，否则真机沿用旧解压结果
-    private val version = "vm-2"
+    // vm-3：initramfs 补齐 /proc /sys /dev /tmp /run 挂载点并改写 /init
+    private val version = "vm-3"
 
     fun isReady(): Boolean =
         qemuBinary.exists() && qemuLoader.exists() &&
