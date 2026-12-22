@@ -5,6 +5,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
+    <!-- 日志要写到 Download/LinuxBox/logs，targetSdk 28 下这两条在所有版本都得留：
+         加 maxSdkVersion 会让 Android 10+ 拿不到权限，日志直接写不进去（审计 P3-3 不采纳）。 -->
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
 

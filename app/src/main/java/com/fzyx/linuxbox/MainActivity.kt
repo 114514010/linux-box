@@ -32,6 +32,32 @@ class MainActivity : AppCompatActivity() {
     private lateinit var loadingTitle: android.widget.TextView
     private lateinit var loadingDetail: android.widget.TextView
     private lateinit var loadingElapsed: android.widget.TextView
+    private lateinit var loadingLog: android.widget.TextView
+
+    /** 启动遮罩上的滚动日志，最多留 8 行，最早的自动挤掉。 */
+    private val bootLines = ArrayDeque<String>()
+    private var lastHeartbeatSec = -1L
+
+    private fun appendBootLog(msg: String) {
+        if (!this::loadingLog.isInitialized) return
+        val sec = ((SystemClock.elapsedRealtime() - loadingStartedAt) / 1000).coerceAtLeast(0)
+        val stamp = String.format("%02d:%02d", sec / 60, sec % 60)
+        bootLines.addLast("$stamp  $msg")
+        while (bootLines.size > 8) bootLines.removeFirst()
+        loadingLog.text = bootLines.joinToString("\n")
+    }
+
+    /** 串口回来的文本去掉 ANSI 转义、压成一行，够短才记进启动日志。 */
+    private fun appendBootLogFromSerial(raw: String) {
+        val clean = raw.replace(Regex("\\u001b\\[[0-9;?]*[a-zA-Z]"), "")
+            .replace("\r", "")
+            .trim()
+        if (clean.isEmpty()) return
+        clean.split('\n').map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .takeLast(2)
+            .forEach { appendBootLog(if (it.length > 58) it.take(58) + "…" else it) }
+    }
 
     private val loadingHandler = Handler(Looper.getMainLooper())
     private var loadingStartedAt = 0L
@@ -64,6 +90,7 @@ class MainActivity : AppCompatActivity() {
         loadingTitle = findViewById(R.id.loadingTitle)
         loadingDetail = findViewById(R.id.loadingDetail)
         loadingElapsed = findViewById(R.id.loadingElapsed)
+        loadingLog = findViewById(R.id.loadingLog)
 
         findViewById<Button>(R.id.btnStart).setOnClickListener { startSim() }
         findViewById<Button>(R.id.btnStop).setOnClickListener { stopSession() }
@@ -155,14 +182,31 @@ class MainActivity : AppCompatActivity() {
             .setItems(items) { _, which ->
                 when (which) {
                     0 -> submitIssue(files)
-                    1 -> {
-                        appendOutput("［日志］正在上传到短链…\n")
-                        submitPaste(LogSubmitter.collectText(files))
-                    }
+                    1 -> confirmPublicPaste(LogSubmitter.collectText(files))
                     else -> exportLog()
                 }
             }
             .setNegativeButton("取消", null)
+            .show()
+    }
+
+    /**
+     * 上传到 paste.rs 之前必须过一道确认：那是匿名公开站，内容不可删、会被索引。
+     * 脱敏只管路径与设备标识，用户敲过的命令照样公开，所以得让他自己知道。
+     */
+    private fun confirmPublicPaste(text: String) {
+        android.app.AlertDialog.Builder(this)
+            .setTitle("上传到公开粘贴站")
+            .setMessage(
+                "日志将发到 paste.rs —— 匿名公开站，拿到链接的任何人可见，不能删除，" +
+                    "也会被搜索引擎收录。\n\n" +
+                    "存储路径、设备型号、串号已自动脱敏；你敲过的命令和内核输出保持原样。"
+            )
+            .setPositiveButton("仍然上传") { _, _ ->
+                appendOutput("［日志］正在上传到短链…\n")
+                submitPaste(text)
+            }
+            .setNegativeButton("改走系统分享") { _, _ -> exportLog() }
             .show()
     }
 
@@ -195,8 +239,8 @@ class MainActivity : AppCompatActivity() {
                 }.onFailure { e ->
                     LogStore.log("log", "issue fail: $e")
                     appendOutput("［日志］Issue 提交失败：" + (e.message ?: e.javaClass.name) + "\n")
-                    appendOutput("［日志］改走匿名粘贴板…\n")
-                    submitPaste(text)
+                    appendOutput("［日志］匿名粘贴板会把日志公开，先问一句：\n")
+                    confirmPublicPaste(text)
                 }
             }
         }.start()
@@ -235,7 +279,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun askToken() {
         val input = android.widget.EditText(this).apply {
-            hint = "粘贴 GitHub token（需要 Issues: Read and write）"
+            hint = "粘贴 GitHub token（仅需 Issues: Read and write）"
             setText(getSharedPreferences("linuxbox", MODE_PRIVATE).getString("gh_token", ""))
             setPadding(40, 30, 40, 30)
         }
@@ -328,12 +372,22 @@ class MainActivity : AppCompatActivity() {
         loadingTitle.text = title
         loadingDetail.text = detail
         loadingElapsed.text = "已等待 0 秒"
+        bootLines.clear()
+        lastHeartbeatSec = -1L
+        loadingLog.text = ""
         loadingMask.visibility = View.VISIBLE
         loadingTicker?.let { loadingHandler.removeCallbacks(it) }
         val ticker = object : Runnable {
             override fun run() {
                 val sec = (SystemClock.elapsedRealtime() - loadingStartedAt) / 1000
                 loadingElapsed.text = "已等待 $sec 秒"
+                // 内核引导阶段每 5 秒报一次心跳，否则一分钟没动静会被当成卡死
+                if (loadingTitle.text.contains("内核启动中") &&
+                    sec % 5 == 0L && sec != lastHeartbeatSec
+                ) {
+                    lastHeartbeatSec = sec
+                    appendBootLog("仍在引导，已 $sec 秒")
+                }
                 loadingHandler.postDelayed(this, 500)
             }
         }
@@ -490,12 +544,16 @@ class MainActivity : AppCompatActivity() {
         simMode = false
         appendOutput("\n—— 内核级虚拟机（QEMU 全系统模拟）——\n")
         showLoading("正在准备虚拟机…", "释放 QEMU 与内核镜像")
+        appendBootLog("检查运行环境")
         Thread {
           try {
             LogStore.log("vm", "开始释放运行环境 assets/vm")
             val ok = runCatching { vm.ensureAssets { done, total, path ->
                 if (done % 10 == 0 || done == total) LogStore.log("vm", "解压 $done/$total $path")
-                runOnUiThread { setLoadingDetail("释放运行环境 $done/$total\n$path") }
+                runOnUiThread {
+                    setLoadingDetail("释放运行环境 $done/$total\n$path")
+                    if (done % 10 == 0 || done == total) appendBootLog("解压 $done/$total")
+                }
             } }.getOrDefault(false)
             if (!ok) {
                 runOnUiThread {
@@ -508,11 +566,16 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread {
                 loadingTitle.text = "Linux 内核启动中…"
                 setLoadingDetail("首次启动需要解压并引导内核，约 1~2 分钟")
+                appendBootLog("运行环境就绪")
+                appendBootLog("启动 QEMU，准备引导内核")
             }
             val sess = TerminalSession(
                 onOutput = { text ->
+                    LogStore.serial(text)
                     runOnUiThread {
                         appendOutput(text)
+                        // 遮罩还在时，把串口内容也镜像到启动日志里，让人看见内核真的在动
+                        if (loadingMask.visibility == View.VISIBLE) appendBootLogFromSerial(text)
                         if (vm.isGuestShellReady(text)) {
                             if (loadingMask.visibility == View.VISIBLE) hideLoading()
                         }
@@ -531,6 +594,8 @@ class MainActivity : AppCompatActivity() {
             val cmd = vm.buildCommand()
             LogStore.log("vm", "exec: " + cmd.joinToString(" "))
             LogStore.log("vm", "env: " + vm.vmEnv())
+            LogStore.log("vm", "=== 串口输出开始（以下为 guest 原样输出）===")
+            runOnUiThread { appendBootLog("QEMU 已拉起，等待内核输出") }
             sess.start(cmd, vm.vmEnv())
             runOnUiThread { refreshStatus() }
           } catch (e: Throwable) {

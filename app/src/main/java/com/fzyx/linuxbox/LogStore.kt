@@ -69,6 +69,19 @@ object LogStore {
         runCatching { f.appendText("${stamp.format(Date())} [$tag] $msg\n") }
     }
 
+    private val ANSI = Regex("\u001b\\[[0-9;?]*[a-zA-Z]")
+
+    /**
+     * 虚拟机串口原样输出：保留换行结构、去掉 ANSI 颜色控制符，直接追加到日志文件。
+     * 启动过程的内核日志、guest 输出全靠这里留存，崩溃也能留下现场。
+     */
+    fun serial(text: String) {
+        val f = logFile ?: return
+        val clean = text.replace(ANSI, "").replace("\r", "")
+        if (clean.isEmpty()) return
+        runCatching { f.appendText(clean) }
+    }
+
     fun current(): File? = logFile
 
     fun all(): List<File> {

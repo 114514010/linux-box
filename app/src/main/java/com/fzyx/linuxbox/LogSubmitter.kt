@@ -43,6 +43,32 @@ object LogSubmitter {
         }
     }
 
+    /** 提交前脱敏：存储路径、设备型号、串号替换掉；命令与内核输出保持原样。 */
+    private val REDACT_PATHS = listOf(
+        "/storage/emulated/0" to "<外部存储>",
+        "/storage/self/primary" to "<外部存储>",
+        "/storage/emulated" to "<外部存储>",
+        "/sdcard" to "<外部存储>",
+        "/data/user/0" to "<应用数据>",
+        "/data/data" to "<应用数据>"
+    )
+
+    private val RE_UUID =
+        Regex("\\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\b")
+    private val RE_HEX16 = Regex("\\b[0-9a-fA-F]{16}\\b")
+
+    fun redact(text: String): String {
+        var s = text
+        for ((from, to) in REDACT_PATHS) s = s.replace(from, to)
+        runCatching { android.os.Build.MODEL }.getOrNull()
+            ?.takeIf { it.length >= 3 }?.let { s = s.replace(it, "<设备型号>") }
+        runCatching { android.os.Build.DEVICE }.getOrNull()
+            ?.takeIf { it.length >= 3 }?.let { s = s.replace(it, "<设备代号>") }
+        s = RE_UUID.replace(s, "<uuid>")
+        s = RE_HEX16.replace(s, "<id>")
+        return s
+    }
+
     fun collectText(files: List<File>, limit: Int = 200_000): String {
         val sb = StringBuilder()
         sb.append("# LinuxBox 日志包\n\n")
@@ -54,7 +80,7 @@ object LogSubmitter {
             sb.append('\n')
         }
         val s = sb.toString()
-        return if (s.length > limit) s.take(limit) else s
+        return redact(if (s.length > limit) s.take(limit) else s)
     }
 
     /** 阻塞调用，必须在子线程执行。成功返回链接。 */

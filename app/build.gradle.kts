@@ -17,8 +17,8 @@ android {
         // 审计 L-4 相关：Android 10 起 targetSdk >= 29 会给私有目录挂 noexec，
         // proot 无法 exec rootfs 里的 busybox（退出码 126）。必须钉在 28。
         targetSdk = 28
-        versionCode = 37
-        versionName = "0.31-procfs"
+        versionCode = 40
+        versionName = "0.34-logprivacy"
         ndk {
             // 仅面向 arm64 手机/平板
             abiFilters += "arm64-v8a"
